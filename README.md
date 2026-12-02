@@ -8,6 +8,14 @@ Android TV kiosk-mode digital signage for mosques. Loads the MinarOS mosque mana
 
 ## Demo Video
 
+### UK Mosque Deployment
+
+Real footage of the MinarOS Android TV app running in a UK mosque.
+
+[Watch the deployment video (MP4)](https://raw.githubusercontent.com/Ash1ik/MinarOS-Android-TV-Kiosk-Display/master/docs/minaros-uk-mosque.mp4)
+
+### App Walkthrough
+
 
 https://github.com/user-attachments/assets/43858c8e-715e-432e-bca7-ad5f20c04171
 
