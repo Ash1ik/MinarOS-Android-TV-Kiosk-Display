@@ -1,209 +1,83 @@
-<p align="center">
-  <img src="docs/minaros-logo.svg" width="300" alt="MinarOS Logo">
-</p>
-
 # MinarOS Screen
 
-Android TV kiosk-mode digital signage for mosques. Loads the MinarOS mosque management dashboard in a fullscreen WebView with offline caching, boot auto-start, and TV remote/D-pad navigation.
+MinarOS Screen is an Android TV prayer-time display for mosque staff and congregations.<br>
+It reuses the MinarOS web dashboard in a native kiosk-style shell and caches dashboard data so a brief network drop doesn't have to blank the screen.
 
-## Demo Video
+## 2. Demo and screenshots
 
-### UK Mosque Deployment
-
-Real footage of the MinarOS Android TV app running in a UK mosque.
+There is no public interactive demo. This recording shows the app running on a TV in a UK mosque.
 
 https://github.com/user-attachments/assets/62656a51-760f-43bf-9338-854918ad578a
 
-### App Walkthrough
+[App walkthrough](https://github.com/user-attachments/assets/43858c8e-715e-432e-bca7-ad5f20c04171) · [Setup screen](docs/screenshots/welcome.jpeg) · [Settings](docs/screenshots/settings.jpeg)
 
+![MinarOS prayer-time dashboard on the display](docs/screenshots/dashboard.jpeg)
 
-https://github.com/user-attachments/assets/43858c8e-715e-432e-bca7-ad5f20c04171
+## 3. The technical problem
 
+A prayer-time dashboard needs to stay useful without someone standing beside the TV. A browser tab can lose the page on restart, and the page can stay open while its data requests fail. The challenge was to reuse the existing dashboard without turning local Wi-Fi outages, power cycles, or remote-only navigation into regular maintenance.
 
+## 4. Stack and why
 
-## Badges
-
-![Min SDK](https://img.shields.io/badge/minSdk-23-brightgreen) &nbsp; ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-blueviolet)
-
-## Screenshots
-
-| Splash | Welcome | Dashboard | Settings | About |
-|--------|---------|-----------|----------|-------|
-| <img src="docs/screenshots/splash.png" width="200" alt="Splash screen with MinarOS branding"/> | <img src="docs/screenshots/welcome.jpeg" width="200" alt="Mosque ID entry screen"/> | <img src="docs/screenshots/dashboard.jpeg" width="200" alt="Main WebView dashboard"/> | <img src="docs/screenshots/settings.jpeg" width="200" alt="Settings screen"/> | <img src="docs/screenshots/about.jpeg" width="200" alt="About screen"/> |
-
-## Features
-
-- **Kiosk-mode WebView dashboard** — Loads `https://minaros.com/{mosqueId}` in a fullscreen, persistently cached WebView with JavaScript bridge for offline support.
-- **Offline-first caching** — Custom `@JavascriptInterface` bridge intercepts `fetch()` and `XMLHttpRequest` responses; serves cached JSON when the device is offline.
-- **Boot auto-start** — `BroadcastReceiver` launches the display immediately after device power-on (kiosk/dedicated-device scenario).
-- **TV remote / D-pad navigation** — Full D-pad support with focus-aware composables, `FocusRequester` for auto-focus, and custom scroll interceptors.
-- **Orientation control** — Landscape, portrait, and reverse portrait modes persisted in `SharedPreferences`.
-- **Always-on display** — Configurable wakelock via `FLAG_KEEP_SCREEN_ON` toggle.
-- **Network-aware reload** — Real-time `ConnectivityManager.NetworkCallback` automatically reloads the WebView when connectivity is restored.
-- **Double-tap to exit** — Two back presses within 500 ms close the app.
-- **Side navigation drawer** — Quick actions: Refresh, Settings, About, Exit.
-
-## Tech Stack
-
-| Layer | Technology |
+| Choice | Why it fits |
 |---|---|
-| **Language** | Kotlin 2.0.21 |
-| **UI Toolkit** | Jetpack Compose + AndroidX TV Compose (tv-foundation 1.0.0-alpha07, tv-material 1.0.0-alpha07) |
-| **Navigation** | Navigation Compose 2.9.8 |
-| **Activity** | Activity Compose 1.12.4 |
-| **Lifecycle** | Lifecycle Runtime KTX 2.6.1 |
-| **Material Design** | Material 3 (Compose 1.4.0) |
-| **Build System** | Gradle 8.13 + Android Gradle Plugin 8.13.2 |
-| **Min / Target SDK** | 23 / 36 |
-| **JVM Target** | 11 |
+| Kotlin and Android SDK | The TV shell needs native access to boot broadcasts, network callbacks, full-screen windows, and display settings. |
+| Jetpack Compose and Navigation Compose | Setup, settings, and the drawer need focus-aware controls a TV remote can use without touch. The native controls are separate from the dashboard. |
+| Android WebView | The same web dashboard can render on TV without maintaining a separate native implementation of the prayer-time UI. A JavaScript bridge lets the shell cache responses the page already requests. |
+| `SharedPreferences` | One device's mosque selection and display settings are small key-value records. The app also stores cached JSON there, trading simplicity for limited control over freshness and eviction. |
 
-## Architecture
+## 5. Architecture
 
-The app follows a single-module, package-by-feature structure. The root `MainActivity` manages a 3-state animated state machine (`SPLASH → WELCOME → MAIN_DISPLAY`). Each screen lives in its own feature package and reads from a thin data layer backed by `SharedPreferences` and a persistent `WebView` with a JavaScript bridge.
+```text
+BootReceiver ── attempts launch ──► MainActivity
+                                      │
+                                 Splash / setup
+                                      │ saved mosque selection
+                                      ▼
+                         Compose TV shell + remote controls
+                                      │
+                                  WebView ◄──── live web dashboard
+                                      │
+                           fetch/XHR → native cache bridge
+                                      │
+                              SharedPreferences
 
-```
-User Input (touch / D-pad)
-        │
-        ▼
-┌──────────────────┐
-│  MainActivity     │  State machine with AnimatedContent
-│  (NavHost)        │  SPLASH → WELCOME → MAIN_DISPLAY
-└──────┬───────────┘
-       │ navigate()
-       ▼
-┌─────────────────────────────────────────────────────┐
-│  Screens                                            │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────┐ │
-│  │  Splash   │ │ Welcome  │ │Dashboard │ │Settings│ │
-│  │          │ │(ID Entry)│ │ (WebView)│ │  About │ │
-│  └──────────┘ └──────────┘ └──────────┘ └────────┘ │
-└──────────────────────┬──────────────────────────────┘
-                       │
-                       ▼
-┌───────────────────────────────────────────────────────┐
-│  Data Layer                                            │
-│  ┌──────────────────┐  ┌───────────────────────────┐  │
-│  │ SharedPreferences │  │  WebView (persistent)     │  │
-│  │ (MosqueDataMgr)   │  │  + JS Bridge             │  │
-│  └──────────────────┘  │  (NativeNetworkCache)      │  │
-│                        └───────────────────────────┘  │
-│  ┌───────────────────────────────────────────────┐    │
-│  │  ConnectivityManager.NetworkCallback            │    │
-│  └───────────────────────────────────────────────┘    │
-└───────────────────────────────────────────────────────┘
+ConnectivityManager ── connection returns ──► WebView refresh
 ```
 
-```mermaid
-flowchart TD
-    A[MainActivity] --> B{Splash → Welcome → Dashboard}
-    B --> C[WelcomeScreen]
-    B --> D[MinarOSAppScreen<br/>WebView + Drawer]
-    B --> E[SettingsScreen]
-    B --> F[AboutScreen]
+## 6. Hard parts and trade-offs
 
-    D --> G[NativeNetworkCache<br/>JS Bridge]
-    D --> H[ConnectivityManager<br/>NetworkCallback]
+- **Losing the connection mid-display.** WebView page caching and API data caching are separate. The opt-in WebView cache can reuse page assets, while a JavaScript bridge stores JSON responses from the dashboard's `fetch` and XHR calls. The bridge can supply a cached response when a supported request fails offline. A first-time setup still needs a connection, and cached prayer times may be stale. The app refreshes when connectivity returns.
+- **Keeping the dashboard visible through native navigation.** The dashboard reuses a WebView instance rather than recreating it every time it is attached. That preserves the page during normal navigation, but a long-lived WebView needs careful lifecycle management. The drawer uses explicit D-pad focus so staff can reach Refresh and Settings with a remote.
+- **Recovering after a restart.** The app persists the mosque ID and display preferences, then uses a boot receiver to attempt to relaunch. Full-screen mode and keep-screen-on address display behavior; automatic launch still depends on the TV's OS and device policies.
 
-    G --> I[SharedPreferences<br/>Cache]
-    E --> I
-    C --> I
+## 7. Run locally and test
 
-    subgraph Persistence
-        I
-    end
-
-    subgraph System
-        J[BootReceiver<br/>ACTION_BOOT_COMPLETED] --> A
-    end
-```
-
-## Project Structure
-
-```
-app/
-├── src/main/
-│   ├── java/com/example/minaros/
-│   │   ├── MainActivity.kt                  # Entry point & state machine
-│   │   ├── bridge/
-│   │   │   └── NativeNetworkCache.kt         # @JavascriptInterface for offline caching
-│   │   ├── core/
-│   │   │   └── NetworkUtils.kt               # Connectivity check utility
-│   │   ├── data/
-│   │   │   └── MosqueDataManager.kt          # SharedPreferences wrapper for Mosque ID
-│   │   ├── receivers/
-│   │   │   └── BootReceiver.kt               # Auto-start on device boot
-│   │   └── ui/
-│   │       ├── components/                   # Shared composables (TvButton, DrawerMenuItem)
-│   │       ├── navigation/                   # NavHost with 3 routes
-│   │       ├── screens/
-│   │       │   ├── about/                    # Brand info, version, contact
-│   │       │   ├── dashboard/                # WebView + drawer + orientation wrapper
-│   │       │   ├── settings/                 # Settings sections
-│   │       │   │   └── sections/             # Constraints, Rotation, Storage toggles
-│   │       │   └── splash/                   # Animated splash + Mosque ID welcome
-│   │       └── theme/                        # Color, Theme, Typography definitions
-│   └── res/
-├── build.gradle.kts                          # App module build config
-├── proguard-rules.pro
-└── .gitignore
-
-gradle/
-├── libs.versions.toml                        # Version catalog
-└── wrapper/
-
-build.gradle.kts                              # Root build file
-settings.gradle.kts                           # Project settings (rootProject.name)
-gradle.properties                             # JVM args, AndroidX flags
-```
-
-## Getting Started
-
-### Prerequisites
-
-- **Android Studio** Hedgehog (2023.1.1) or newer
-- **JDK 17** (bundled with Android Studio)
-- **Android SDK** platform 36 + compatible build-tools (AGP 8.13.2)
-
-### Clone & Build
+Install Android Studio, select JDK 17 for Gradle, and install Android SDK 36. The wrapper uses Gradle 8.13; the app supports Android API 23 and later.
 
 ```bash
-git clone https://github.com/your-org/minaros-screen.git
-cd minaros-screen
+git clone https://github.com/Ash1ik/MinarOS-Android-TV-Kiosk-Display.git
+cd MinarOS-Android-TV-Kiosk-Display
+./gradlew :app:assembleDebug
+./gradlew :app:installDebug
 ```
 
-Open in Android Studio and sync, or build from the command line:
+On Windows, use `gradlew.bat` in place of `./gradlew`. Run `installDebug` with an Android TV emulator or a compatible device connected through ADB. Open the app and enter a valid test mosque ID you have permission to use.
 
-```bash
-# Debug APK
-./gradlew assembleDebug
-```
+There is no automated test suite or CI workflow in this repo. Use these manual checks on a test device:
 
-Output: `app/build/outputs/apk/debug/MinarOS.apk`
+1. Configure a test mosque online. Verify that the correct dashboard loads and the D-pad can open the drawer and reach Settings and Refresh.
+2. Enable WebView caching, load the dashboard online, then disconnect. Check whether already-loaded data stays visible, whether a warm-cache restart can render the page, and whether reconnecting refreshes it. Separately try a clean, offline instance to verify the cold-start behavior.
+3. Change orientation and the keep-screen-on setting, then reopen the app. Reboot a supported TV to check whether it relaunches without intervention.
 
-### Run on Device
+## 8. AI-assisted work
 
-1. Enable **Developer options** and **USB debugging** on your Android TV / tablet.
-2. Connect via ADB or use Android Studio's device picker.
-3. ```bash
-   ./gradlew installDebug
-   ```
+This README rewrite used ChatGPT to inspect the repository and turn the launch, cache, and recovery paths into a short explanation. The nine-section outline was the spec; the Kotlin source, Android manifest, Gradle files, and existing demo assets were the evidence. I have not documented any historical AI use for the implementation here.
 
-### Configuration
+## 9. What I would improve next
 
-- No API keys or external services required.
-- On first launch, enter a Mosque ID — the dashboard loads from `https://minaros.com/{mosqueId}`.
-- For boot auto-start, grant `RECEIVE_BOOT_COMPLETED` permission and enable the relevant device settings.
+- Show the timestamp of cached data and a clear offline state when the cache is empty or stale.
+- Bound the cache, define expiry and keys, and limit the JavaScript bridge to trusted dashboard content.
+- Add cache and navigation tests, then run them with a debug build in GitHub Actions. Verify boot and reconnect behavior on the target TV models.
 
-## Roadmap
-
-- [ ] **System updates** — Settings "Check for Updates" button is a placeholder (always reports up-to-date).
-- [ ] **Mosque ID reset** — No UI to change the ID without clearing app data.
-- [ ] **Error handling** — Invalid Mosque IDs show a WebView error page instead of a user-friendly message.
-- [ ] **Tests** — No unit or instrumentation tests exist.
-- [ ] **CI/CD** — No automated build or test pipeline configured.
-- [ ] **Package name** — Currently `com.example.minaros.screen`; should be changed to a production namespace before release.
-- [ ] **Project name** — `settings.gradle.kts` uses `"Demo App"`; should be renamed to `"MinarOS Screen"`.
-
-## License
-
-No license has been selected yet. All rights reserved.
+No license has been selected; all rights reserved.
